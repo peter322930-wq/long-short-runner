@@ -27,7 +27,7 @@ python -m http.server 8000
 ```
 index.html          頁面
 core.js             物理、行情驗證、K 線 → 障礙、可通過性驗證（瀏覽器和 Node 共用）
-longshort.js        畫面、輸入、流程、結算、本機紀錄
+longshort.js        畫面、輸入、流程、結算、分享成績圖、本機紀錄
 lib/                共用的小工具庫（畫布自適應＋主迴圈、合成音效、存檔）和樣式
 _data/              每天一個 JSON：288 根 [開盤時間, 開, 高, 低, 收, 成交量]
 tools/fetch_klines.py  抓台灣時間某一整天的 BTC/USDT 5 分鐘 K 線，驗證後寫進 _data/

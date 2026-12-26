@@ -130,6 +130,7 @@
   $('#go-long').onclick = () => begin('long');
   $('#go-short').onclick = () => begin('short');
   $('#again').onclick = () => begin(side);
+  $('#share-img').onclick = () => { shareCard().catch(() => WJ.toast(T('分享圖做不出來，請截圖分享'))); };
   $('#switch').onclick = () => { $('#over').hidden = true; refreshBest(); phase = 'select'; showStart('ready'); };
   $('#retry-load').onclick = () => load();
   $('#practice').onclick = () => { const L = C.buildLevel(C.practiceData(20261227)); if (L.ok) setLevel(L); };
@@ -252,6 +253,106 @@
     $('#over').hidden = false;
     drawSpark(won ? -1 : passed);
     $('#over').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // 分享圖先畫好：iOS 要在點擊當下就呼叫 share，不能等 toBlob
+    shareRes = { won, pct, passed, day, side, meta: $('#r-meta').textContent, fail: f.textContent, title: t.firstChild.textContent, en: /^[A-Za-z]/.test(t.firstChild.textContent) ? '' : en, date: level.date, practice: level.practice };
+    shareBlob = null;
+    const sr = shareRes;
+    try { makeCard(sr).toBlob(b => { if (shareRes === sr) shareBlob = b; }, 'image/png'); } catch (e) {}
+  }
+
+  // ── 分享成績圖（1080×1350 直式，手機叫出系統分享，電腦直接下載）──
+  let shareRes = null, shareBlob = null;
+  const FONT = 'system-ui, "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif';
+  function makeCard(r) {
+    const W = 1080, H = 1350, M = 80;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const accent = r.side === 'long' ? COL.long : COL.short;
+    g.fillStyle = '#0d1117'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = 'rgba(139,148,158,.07)'; g.lineWidth = 1;
+    for (let x = 0; x <= W; x += 60) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+    for (let y = 0; y <= H; y += 60) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+    g.fillStyle = accent; g.fillRect(0, 0, W, 12);
+    const txt = (s, x, y, size, col, weight, align, maxW) => {
+      g.font = (weight || '') + ' ' + size + 'px ' + FONT; g.fillStyle = col; g.textAlign = align || 'left';
+      g.fillText(s, x, y, maxW || W - 2 * M);
+    };
+    // 抬頭
+    const name = T('多空跑酷'), latin = /^[A-Za-z]/.test(name);
+    txt(name, M, 120, 64, '#e6edf3', '800', 'left', latin ? W - 2 * M : 520);
+    if (!latin) txt('LONG & SHORT RUNNER', W - M, 120, 26, 'rgba(230,237,243,.55)', '600', 'right', 360);
+    txt(r.meta, M, 185, 32, '#8b949e', '500');
+    // 結果
+    txt(r.title, W / 2, 330, 112, r.won ? COL.long : COL.short, '900', 'center');
+    txt(r.en, W / 2, 390, 30, 'rgba(230,237,243,.6)', '700', 'center');
+    txt(fmtPct(r.pct) + '%', W / 2, 570, 170, '#ffffff', '900', 'center');
+    txt(T('關卡完成率'), W / 2, 625, 30, '#8b949e', '500', 'center');
+    // K 線圖：288 根，倒下的地方畫虛線
+    const bx = M, by = 670, bw = W - 2 * M, bh = 300;
+    g.fillStyle = 'rgba(22,27,34,.9)'; g.fillRect(bx - 16, by - 16, bw + 32, bh + 32);
+    const cs = level.candles;
+    let lo = Infinity, hi = -Infinity;
+    for (const k of cs) { if (k[3] < lo) lo = k[3]; if (k[2] > hi) hi = k[2]; }
+    if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
+    const Y = v => by + bh - (v - lo) / (hi - lo) * bh;
+    const cw = bw / cs.length;
+    cs.forEach((k, i) => {
+      const up = k[4] >= k[1];
+      const x = bx + i * cw + cw / 2;
+      g.globalAlpha = r.won || i <= r.passed ? 1 : 0.28;
+      g.fillStyle = up ? COL.obsShort : COL.obsLong;
+      g.fillRect(x - 0.6, Y(k[2]), 1.2, Math.max(1, Y(k[3]) - Y(k[2])));
+      const top = Y(Math.max(k[1], k[4])), bot = Y(Math.min(k[1], k[4]));
+      g.fillRect(x - cw * 0.36, top, cw * 0.72, Math.max(1.5, bot - top));
+    });
+    g.globalAlpha = 1;
+    if (!r.won) {
+      const x = bx + Math.min(cs.length - 1, r.passed) * cw + cw / 2;
+      g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 2; g.setLineDash([8, 6]);
+      g.beginPath(); g.moveTo(x, by - 10); g.lineTo(x, by + bh + 10); g.stroke(); g.setLineDash([]);
+      txt('💥', x, by - 18, 34, '#fff', '', 'center');
+    }
+    // 數字
+    const cells = [
+      [T('當日 BTC 漲跌幅'), (r.day >= 0 ? '+' : '') + r.day.toFixed(2) + '%', r.day >= 0 ? COL.long : COL.short],
+      [T('通過 K 線'), T('{0} / 288 根', r.passed), '#e6edf3'],
+      [T('上漲 K 線'), T('{0} 根', level.up), COL.long],
+      [T('下跌 K 線'), T('{0} 根', level.down), COL.short],
+    ];
+    cells.forEach(([lab, val, col], n) => {
+      const x = n % 2 ? W / 2 + 20 : M, y = 1060 + Math.floor(n / 2) * 105;
+      txt(lab, x, y, 26, '#8b949e', '500', 'left', W / 2 - M - 20);
+      txt(val, x, y + 54, 48, col, '800', 'left', W / 2 - M - 20);
+    });
+    txt(r.fail, W / 2, 1270, 28, '#c9d1d9', '500', 'center');
+    // 頁尾
+    g.fillStyle = '#30363d'; g.fillRect(M, 1295, W - 2 * M, 2);
+    txt('wujiegames.com/longshort', M, 1332, 28, '#58a6ff', '700', 'left', 520);
+    txt(T('這是遊戲成績，不代表交易獲利。'), W - M, 1332, 22, '#8b949e', '500', 'right', 420);
+    return c;
+  }
+  async function shareCard() {
+    if (!shareRes) return;
+    const r = shareRes;
+    const url = 'https://wujiegames.com/longshort/';
+    const sideT = r.side === 'long' ? T('做多') : T('做空');
+    const text = r.won ? T('我在《多空跑酷》{0}跑完了一整天的比特幣行情，你也來試試？', sideT)
+      : T('我在《多空跑酷》{0}跑到 {1}% 就爆倉了，你能跑完嗎？', sideT, fmtPct(r.pct));
+    const name = 'longshort_' + (r.practice ? 'practice' : r.date) + '_' + r.side + '.png';
+    let blob = shareBlob;
+    if (blob) {
+      const file = new File([blob], name, { type: 'image/png' });
+      const touch = matchMedia('(pointer: coarse)').matches;
+      if (touch && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], text: text + ' ' + url }); return; }
+        catch (e) { if (e && e.name === 'AbortError') return; }   // 使用者自己取消就不再下載
+      }
+    } else {
+      blob = await new Promise(res => makeCard(r).toBlob(res, 'image/png'));
+    }
+    WJ.download(blob, name);
+    WJ.copy(text + ' ' + url, true).catch(() => {});   // 不等：有些瀏覽器的剪貼簿權限會卡住
+    WJ.toast(T('成績圖已下載，分享文字也複製好了'), 2600);
   }
   const hhmm = (ms) => new Date(ms + 8 * 3600000).toISOString().slice(11, 16);
   const mmss = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
