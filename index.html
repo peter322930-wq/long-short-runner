@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>多空跑酷</title>
+<meta name="description" content="把昨天一整天的比特幣 5 分鐘 K 線變成跑酷關卡：選做多就在線上面跑、跌的 K 線是障礙；選做空就倒過來在線下面跑。每天一張新地圖，按住蓄力、放開跳。">
+<meta name="theme-color" content="#0d1117">
+<link rel="stylesheet" href="lib/works.css">
+<style>
+  html, body { touch-action: pan-y; }
+  .ls-play { touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; padding: 4px 0 8px; }
+  .ls-stage { position: relative; max-width: 960px; margin: 0 auto; width: fit-content; }
+  #game { display: block; margin: 0 auto; border-radius: 12px; touch-action: none; background: #0d1117; box-shadow: 0 6px 24px rgba(0, 0, 0, .45); }
+  .ls-top { position: absolute; top: 6px; right: 6px; display: flex; gap: 6px; }
+  .ls-top button { width: 38px; height: 38px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(13, 17, 23, .7); color: #e6edf3; font-size: 17px; cursor: pointer; }
+  .ls-top button[hidden] { display: none; }
+  .ls-over { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(8, 11, 16, .78); border-radius: 12px; overflow: auto; }
+  .ls-over[hidden], .ls-panel[hidden] { display: none; }
+  .ls-panel { display: flex; justify-content: center; max-width: 960px; margin: 6px auto 0; }
+  .ls-panel .ls-card { margin: 4px 0; width: 100%; max-width: 460px; }
+  .ls-card { text-align: center; padding: 16px 18px; margin: 10px; border-radius: 14px; background: #161b22; border: 1px solid #30363d; color: #e6edf3; max-width: 420px; width: calc(100% - 20px); box-sizing: border-box; }
+  .ls-card h2 { margin: 0 0 2px; font-size: 24px; }
+  .ls-card .en { opacity: .6; font-size: 13px; letter-spacing: .08em; margin: 0 0 8px; }
+  .ls-card p { margin: 5px 0; line-height: 1.55; text-wrap: balance; }
+  .ls-card .sub { opacity: .72; font-size: 13px; }
+  .ls-card .warn { color: #f0b72f; font-size: 13px; }
+  .ls-card .err { color: #ff7b72; }
+  .ls-dirs { display: flex; gap: 10px; margin: 12px 0 6px; }
+  .ls-dirs button { flex: 1; min-height: 64px; border-radius: 14px; font-size: 19px; font-weight: 800; color: #fff; cursor: pointer; line-height: 1.15; }
+  .ls-dirs button small { display: block; font-size: 12px; font-weight: 500; opacity: .85; margin-top: 3px; }
+  .ls-long { background: linear-gradient(#2ea043, #196c2e); border: 2px solid #3fb950; }
+  .ls-short { background: linear-gradient(#da3633, #8e1519); border: 2px solid #f85149; }
+  .ls-card .btns button { margin: 10px 4px 0; min-height: 44px; padding: 0 20px; font-size: 16px; font-weight: 700; border-radius: 999px; border: 1px solid #58a6ff; background: #1f6feb; color: #fff; cursor: pointer; }
+  .ls-card .btns button.ghost { background: transparent; }
+  .ls-res h2 { font-size: 26px; }
+  .ls-res h2.win { color: #3fb950; } .ls-res h2.lose { color: #f85149; }
+  #spark { width: 100%; height: 70px; display: block; margin: 6px 0; }
+  .ls-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; text-align: left; margin: 6px 0; }
+  .ls-grid div { font-size: 12px; opacity: .75; }
+  .ls-grid b { display: block; font-size: 20px; opacity: 1; color: #e6edf3; }
+  .ls-grid b.up { color: #3fb950; } .ls-grid b.down { color: #f85149; }
+  #jump { display: block; width: 100%; max-width: 960px; margin: 10px auto 0; min-height: 96px; border-radius: 16px; border: 2px solid #30363d; background: linear-gradient(#21262d, #161b22); color: #e6edf3; font-size: 20px; font-weight: 800; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
+  #jump[hidden] { display: none; }
+  #jump small { display: block; font-size: 13px; font-weight: 500; opacity: .7; margin-top: 4px; }
+  #jump.on { background: linear-gradient(#2d333b, #22272e); border-color: #58a6ff; }
+  #meta { max-width: 960px; margin: 8px auto 0; font-size: 13px; opacity: .7; text-align: center; }
+  .ls-how { max-width: 720px; margin: 16px auto 0; padding-left: 1.2em; line-height: 1.75; }
+  @media (hover: hover) and (pointer: fine) { #jump { min-height: 64px; } .ls-touch { display: none; } }
+  @media (hover: none) { .ls-desk { display: none; } }
+</style>
+</head>
+<body data-share-name="多空跑酷">
+<header><div class="wrap"><div data-langbox></div>
+  <div class="tag">小遊戲</div>
+  <h1>多空跑酷</h1>
+  <p class="lead">昨天一整天的比特幣 5 分鐘 K 線，變成今天的跑酷關卡。選做多就在線上面跑，跌的 K 線是障礙；選做空就倒過來在線下面跑，漲的 K 線是障礙。</p>
+</div></header>
+
+<main class="wrap">
+  <div class="ls-play" id="play">
+  <div class="ls-stage">
+    <canvas id="game" width="800" height="480" aria-label="中間一條水平線，上面做多、下面做空，K 線變成的障礙物"></canvas>
+    <div class="ls-top"><button type="button" id="mute" aria-label="音效">🔊</button><button type="button" id="pause" aria-label="暫停" hidden>⏸</button></div>
+
+    <div class="ls-over" id="paused" hidden>
+      <div class="ls-card"><h2>暫停</h2><p class="sub">繼續之後有一秒準備時間。</p>
+        <div class="btns"><button type="button" id="resume">繼續</button><button type="button" class="ghost" id="quit">放棄這輪</button></div></div>
+    </div>
+
+  </div>
+    <div class="ls-panel" id="start">
+      <div class="ls-card">
+        <h2>多空跑酷</h2>
+        <p class="en">LONG &amp; SHORT RUNNER</p>
+        <p id="s-meta" class="sub">行情載入中…</p>
+        <p id="s-note" class="warn" hidden></p>
+        <div id="s-ready" hidden>
+          <div class="ls-dirs">
+            <button type="button" class="ls-long" id="go-long">▲ 做多<small>LONG・線的上面</small></button>
+            <button type="button" class="ls-short" id="go-short">▼ 做空<small>SHORT・線的下面</small></button>
+          </div>
+          <p>按住蓄力，放開跳躍，跑完整天行情。</p>
+          <p id="s-best" class="sub"></p>
+        </div>
+        <div id="s-err" hidden>
+          <p class="err" id="s-errmsg"></p>
+          <div class="btns"><button type="button" id="retry-load">重試</button><button type="button" class="ghost" id="practice">練習模式</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ls-panel" id="over" hidden>
+      <div class="ls-card ls-res">
+        <p class="sub" id="r-meta"></p>
+        <h2 id="r-title"></h2>
+        <canvas id="spark" width="380" height="70"></canvas>
+        <div class="ls-grid">
+          <div>當日 BTC 漲跌幅<b id="r-day"></b></div>
+          <div>關卡完成率<b id="r-pct"></b></div>
+          <div>上漲 K 線<b class="up" id="r-up"></b></div>
+          <div>下跌 K 線<b class="down" id="r-down"></b></div>
+          <div>通過 K 線<b id="r-passed"></b></div>
+          <div>跑了多遠<b id="r-dist"></b></div>
+        </div>
+        <p class="sub" id="r-fail"></p>
+        <p class="sub" id="r-best"></p>
+        <div class="btns"><button type="button" id="again">再挑戰</button><button type="button" class="ghost" id="switch">更換方向</button></div>
+        <p class="sub">這是遊戲成績，不代表交易獲利。</p>
+      </div>
+    </div>
+  <button type="button" id="jump">按住蓄力・放開跳<small class="ls-desk">也可以按空白鍵、↑ 或滑鼠點畫面</small></button>
+  <p id="meta"></p>
+  </div>
+
+  <ol class="ls-how">
+    <li>開局選做多或做空，選了就不能換邊。角色自己往右跑，你只要管跳。</li>
+    <li>按住越久跳越高越遠，0.3 秒蓄滿。空中不能再跳。</li>
+    <li>一根 K 線＝跑道上的一秒：跌的 K 線在做多那面變成紅色障礙，漲的 K 線在做空那面變成綠色障礙；漲跌越大，障礙越高越寬。另一面的障礙也看得到，只是不會撞到你。</li>
+    <li>撞到就「爆倉」，從頭再來，地圖不會變。跑完 288 根 K 線就過關。</li>
+    <li>每張地圖上線前都用遊戲本身的物理驗證過：做多、做空兩面都有跳得過去的路線。太誇張的行情會被縮小成跳得過的障礙，但漲跌的方向和時間不會動。</li>
+  </ol>
+  <footer>行情是 BTC/USDT 的公開 5 分鐘 K 線（台灣時間 00:00 到隔天 00:00，每天 288 根），線上版每天早上自動換成昨天的；這份原始碼附了幾天的範例資料。做多、做空、爆倉都只是遊戲用語：這裡沒有交易、下注、儲值，也不是投資建議。成績只存在你的瀏覽器裡。原始碼公開在 <a href="https://github.com/peter322930-wq/long-short-runner" rel="noopener">GitHub</a>（不可商用授權）。</footer>
+</main>
+
+<script src="lib/wj-base.js?v=1"></script>
+<script src="lib/wj-canvas.js?v=2"></script>
+<script src="lib/wj-sfx.js?v=1"></script>
+<script src="core.js?v=2"></script>
+<script src="longshort.js?v=2"></script>
+</body>
+</html>
