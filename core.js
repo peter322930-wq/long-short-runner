@@ -49,12 +49,20 @@
 
   // ════════ 物理 ════════
   // easy＝簡單模式：K 線變成可以站上去的平台，只有撞到側邊才算爆倉
-  function newState(easy) {
+  // hearts＝幾顆心（預設 1＝一碰就爆倉，驗證器都用 1）：撞到扣一顆、無敵 INV 步，期間穿過障礙；扣到 0 才爆倉
+  function newState(easy, hearts) {
+    const hp = Math.max(1, hearts | 0 || 1);
     return { i: 0, h: 0, vh: 0, ground: true, holding: false, armed: false, charge: 0,
       airPress: -1, airTap: false, autoJump: false, dead: false, done: false, jumps: 0,
-      easy: !!easy, coyote: 0 };
+      easy: !!easy, coyote: 0, hp, maxHp: hp, inv: 0, hits: 0, hitAt: -1 };
   }
   const COYOTE = 6;   // 簡單模式：走出平台邊緣後 6 步（50 ms）內還能起跳
+  const INV = 120;    // 扣心後無敵 120 步＝1 秒（最寬的障礙約 54 步就穿過去了）
+  // 撞到：還有心就扣一顆、開始無敵（回傳 false＝沒死）；最後一顆才爆倉
+  function hurt(s) {
+    if (s.hp > 1) { s.hp--; s.hits++; s.inv = INV; s.hitAt = s.i; return false; }
+    s.hp = 0; s.dead = true; return true;
+  }
   function cancel(s) { s.holding = false; s.armed = false; s.charge = 0; s.airPress = -1; s.airTap = false; s.autoJump = false; }
   function jumpV(charge) { return lerp(PHYS.vMin, PHYS.vMax, Math.min(charge, PHYS.chargeMax) / PHYS.chargeMax); }
 
@@ -89,18 +97,24 @@
     s.i++;
     if (s.easy) {
       // 簡單模式：腳下的高度＝這一步重疊到的障礙頂端（need），從上面下來就站上去，從側面撞到才死
-      const floor = need[s.i] || 0;
+      let floor = need[s.i] || 0;
       if (s.coyote > 0) s.coyote--;
+      if (s.inv > 0) {   // 無敵中：比自己高的障礙直接穿過去（腳下當成地面 0）；時間到了還卡在裡面就延長
+        s.inv--;
+        if (floor > h0) { floor = 0; if (!s.inv) s.inv = 1; }
+      }
       if (s.ground) {
-        if (floor > s.h) { s.dead = true; return s; }                     // 跑著撞到側邊
+        if (floor > s.h) { if (hurt(s)) return s; floor = 0; }            // 跑著撞到側邊
         if (floor < s.h) { s.ground = false; s.vh = 0; s.coyote = COYOTE; }   // 走出平台邊緣，開始往下掉
       }
       if (!s.ground) {
         s.vh -= PHYS.g * DT;
         s.h += s.vh * DT;
         if (s.h <= floor) {
-          if (h0 < floor) { s.dead = true; return s; }   // 還沒高過頂端就碰到＝撞側邊
-          landOn(s, floor);
+          if (h0 < floor) {                              // 還沒高過頂端就碰到＝撞側邊
+            if (hurt(s)) return s;
+            if (s.h <= 0) landOn(s, 0);
+          } else landOn(s, floor);
         }
       }
       if (s.i >= END_I) s.done = true;
@@ -112,8 +126,10 @@
       if (s.h <= 0) landOn(s, 0);
     }
     // 5. 碰撞、終點
-    if (s.h < (need[s.i] || 0)) s.dead = true;
-    else if (s.i >= END_I) s.done = true;
+    const nd = need[s.i] || 0;
+    if (s.inv > 0) { s.inv--; if (!s.inv && s.h < nd) s.inv = 1; }   // 無敵中穿過障礙；還卡在裡面就延長
+    else if (s.h < nd && hurt(s)) return s;
+    if (s.i >= END_I) s.done = true;
     return s;
   }
   function landOn(s, floor) {
@@ -497,5 +513,5 @@
   }
 
   return { PHYS, GEN, STEP, END_X, END_I, N_SLOTS, N_TICKS, newState, step, cancel, buildNeed, trajectories,
-    validateCandles, candleStats, shapeFor, solveSide, solveEasy, easySide, replay, COYOTE, buildLevel, practiceData, fnv };
+    validateCandles, candleStats, shapeFor, solveSide, solveEasy, easySide, replay, COYOTE, INV, buildLevel, practiceData, fnv };
 });

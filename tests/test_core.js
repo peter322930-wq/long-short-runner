@@ -70,6 +70,30 @@ ok(H(T[18]) > H(T[0]) + 30 && H(T[36]) > H(T[18]) + 30, '短按和長按高度�
   console.log('簡單模式物理：檢查完');
 }
 
+// ── 3 顆心：撞到扣一顆、無敵 1 秒穿過去、卡在裡面會延長、扣完才爆倉；hearts=1 跟原本一樣 ──
+{
+  const mk = (ranges) => { const n = new Float32Array(C.N_TICKS + 200); for (const [a, b, h] of ranges) for (let i = a; i <= b; i++) n[i] = h; return n; };
+  const run = (easy, hearts, nd, until) => { const s = C.newState(easy, hearts); while (!s.dead && !s.done && s.i < until) C.step(s, null, nd); return s; };
+  const wide = mk([[100, 400, 30]]);
+  const w1 = run(false, 1, wide, 500);
+  ok(w1.dead && w1.i === 100, '一顆心＝原本：第 100 步就爆倉');
+  const w3 = run(false, 3, wide, 500);
+  ok(!w3.dead && w3.hp === 2 && w3.hits === 1, '3 顆心：長障礙只扣一顆（卡在裡面無敵會延長）');
+  const three = mk([[100, 110, 40], [300, 310, 40], [500, 510, 40]]);
+  const t3 = run(false, 3, three, 900);
+  ok(t3.dead && t3.i === 500 && t3.hits === 2 && t3.hp === 0, '3 顆心：撞第三次才爆倉');
+  const close = mk([[100, 110, 40], [150, 160, 40]]);
+  const c2 = run(false, 2, close, 400);
+  ok(!c2.dead && c2.hits === 1, '無敵 1 秒內再碰到障礙不扣心');
+  const e3 = run(true, 3, wide, 500);
+  ok(!e3.dead && e3.hits === 1 && e3.ground && e3.h === 0, '簡單模式 3 顆心：撞側邊扣一顆、穿過去回到地面');
+  const e1 = run(true, 1, wide, 500);
+  ok(e1.dead && e1.i === 100, '簡單模式一顆心：跟原本一樣');
+  const z = run(false, 3, mk([]), 1e9);
+  ok(z.done && z.hp === 3, '沒撞到：3 顆心全留著跑到終點');
+  console.log('3 顆心：檢查完');
+}
+
 // ── 生成＋驗證 ──
 function check(name, data, expectOk) {
   const t0 = Date.now();

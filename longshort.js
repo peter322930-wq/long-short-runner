@@ -18,7 +18,12 @@
   let readyT = 0, acc = 0, playTicks = 0, shake = 0, flash = 0, deathFx = null;
   const queue = [];          // 等著在下一個物理步處理的輸入
   let witnessEv = null;
-  let easy = store.get('mode', 'normal') === 'easy';   // 簡單模式：K 線可以站上去，只有撞側邊才爆倉
+  // 難度：normal＝3 顆心；easy＝K 線可以站上去、只有撞側邊才扣心（也是 3 顆心）；extreme＝極限，一碰就爆倉（原本的玩法）
+  const MODES = ['normal', 'easy', 'extreme'];
+  let mode = store.get('mode', 'normal'); if (MODES.indexOf(mode) < 0) mode = 'normal';
+  let easy = mode === 'easy';
+  const hearts = () => (mode === 'extreme' ? 1 : 3);
+  const modeTag = () => (mode === 'easy' ? T('・簡單模式') : mode === 'extreme' ? T('・極限模式') : '');
 
   // ── 本機紀錄（版本化）──
   const REC_V = 1;
@@ -26,7 +31,7 @@
     const r = store.get('rec', null);
     return r && r.v === REC_V && r.d ? r : { v: REC_V, d: {} };
   }
-  function recKey() { return (level.practice ? 'practice' : level.date + '|' + level.hash) + (easy ? '|easy' : ''); }
+  function recKey() { return (level.practice ? 'practice' : level.date + '|' + level.hash) + ({ normal: '|h3', easy: '|easy|h3', extreme: '' })[mode]; }   // 極限沿用舊的鍵（以前的成績都是一碰就死）
   function rec(sd) {
     const r = recAll(), k = recKey();
     const d = r.d[k] || {};
@@ -107,15 +112,16 @@
     const L = level;
     setTimeout(() => { if (level === L) C.easySide(L, 'long'); setTimeout(() => { if (level === L) C.easySide(L, 'short'); }, 20); }, 20);
   }
-  function setMode(e) {
-    easy = e; store.set('mode', e ? 'easy' : 'normal');
-    $('#m-normal').setAttribute('aria-pressed', String(!e)); $('#m-easy').setAttribute('aria-pressed', String(e));
-    $('#m-note').textContent = e ? T('簡單模式：K 線變成平台，可以跳上去站著，只有撞到側邊才爆倉。成績跟一般模式分開記。') : T('一般模式：碰到 K 線就爆倉。');
-    if (level) { refreshBest(); if (e) prepEasy(); }
+  function setMode(m) {
+    mode = m; easy = m === 'easy'; store.set('mode', m);
+    for (const k of MODES) $('#m-' + k).setAttribute('aria-pressed', String(k === m));
+    $('#m-note').textContent = m === 'easy' ? T('簡單模式：K 線變成平台，可以跳上去站著，只有撞到側邊才扣心。一樣有 3 顆心。')
+      : m === 'extreme' ? T('極限模式：沒有心，碰到 K 線就爆倉。')
+      : T('一般模式：有 3 顆心，碰到 K 線扣一顆、閃爍 1 秒不會再扣，3 顆扣完才爆倉。');
+    if (level) { refreshBest(); if (easy) prepEasy(); }
   }
-  $('#m-normal').onclick = () => setMode(false);
-  $('#m-easy').onclick = () => setMode(true);
-  setMode(easy);
+  for (const k of MODES) $('#m-' + k).onclick = () => setMode(k);
+  setMode(mode);
   function refreshBest() {
     const a = rec('long'), b = rec('short');
     $('#s-best').textContent = (a.tries || b.tries) ? T('今天最佳：做多 {0}%・做空 {1}%（挑戰 {2} 次、過關 {3} 次）', fmtPct(a.best), fmtPct(b.best), a.tries + b.tries, a.wins + b.wins) : '';
@@ -129,10 +135,10 @@
     let wit = level.sides[sd].witness;
     if (easy) {
       const e = C.easySide(level, sd);
-      if (!e || !e.ok) { WJ.toast(T('這張地圖的簡單模式沒驗證過，先玩一般模式'), 2600); setMode(false); return; }
+      if (!e || !e.ok) { WJ.toast(T('這張地圖的簡單模式沒驗證過，先玩一般模式'), 2600); setMode('normal'); return; }
       wit = e.witness;
     }
-    S = C.newState(easy);
+    S = C.newState(easy, hearts());
     queue.length = 0; acc = 0; playTicks = 0; shake = 0; flash = 0; deathFx = null;
     witnessEv = null;
     if (DEV_WITNESS) {
@@ -221,9 +227,14 @@
       ev[a] = true;
       if (a === 'press' && queue[0] === 'release') { queue.shift(); ev.release = true; }
     }
-    const wasGround = S.ground, j0 = S.jumps;
+    const wasGround = S.ground, j0 = S.jumps, hp0 = S.hp;
     C.step(S, ev, need);
     playTicks++;
+    if (S.hp < hp0 && !S.dead) {   // 扣一顆心：晃一下、閃紅、短音效，繼續跑
+      shake = 0.22; flash = 0.7;
+      try { WJ.sfx.noise(0.15, 0.12); } catch (e) {}
+      beep(330, 120, 0.22, 0.12, 'square');
+    }
     if (S.jumps > j0) beep(260 + S.vh * 0.6, 520 + S.vh * 0.8, 0.09, 0.06, 'triangle');
     if (!wasGround && S.ground) beep(140, 90, 0.04, 0.04, 'sine');
     if (S.dead) die();
@@ -252,7 +263,7 @@
     const en = won ? (side === 'long' ? 'LONG SUCCESS' : 'SHORT SUCCESS') : 'LIQUIDATED';
     if (!/^[A-Za-z]/.test(t.textContent)) { const sm = document.createElement('small'); sm.className = 'en'; sm.style.cssText = 'display:block;font-size:12px;letter-spacing:.1em;opacity:.7'; sm.textContent = en; t.appendChild(sm); }
     t.className = won ? 'win' : 'lose';
-    $('#r-meta').textContent = (level.practice ? T('練習模式・假資料') : T('{0}・BTC/USDT 5 分鐘', level.date)) + '・' + (side === 'long' ? T('做多') : T('做空')) + (easy ? T('・簡單模式') : '');
+    $('#r-meta').textContent = (level.practice ? T('練習模式・假資料') : T('{0}・BTC/USDT 5 分鐘', level.date)) + '・' + (side === 'long' ? T('做多') : T('做空')) + modeTag();
     const cs = level.candles, o0 = cs[0][1], c1 = cs[cs.length - 1][4];
     const day = (c1 - o0) / o0 * 100;
     const dEl = $('#r-day');
@@ -268,7 +279,7 @@
       const s = level.stats[k];
       f.textContent = T('倒在 {0} 那根 K 線（漲跌 {1}%）', hhmm(s.t), (s.r >= 0 ? '+' : '') + s.r.toFixed(3));
     } else if (!won) f.textContent = T('還沒跑到開盤就放棄了');
-    else f.textContent = T('跑完一整天，用時 {0}', mmss(playTicks / C.PHYS.hz));
+    else f.textContent = T('跑完一整天，用時 {0}', mmss(playTicks / C.PHYS.hz)) + (S.maxHp > 1 ? T('・剩 {0} 顆心', S.hp) : '');
     const b = rec(side);
     $('#r-best').textContent = DEV_WITNESS ? T('驗證回放（開發用），不記成績') : T('這張地圖最佳 {0}%・挑戰 {1} 次・過關 {2} 次', fmtPct(b.best), b.tries, b.wins);
     $('#jump').hidden = true;
@@ -276,7 +287,7 @@
     drawSpark(won ? -1 : passed);
     $('#over').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     // 分享圖先畫好：iOS 要在點擊當下就呼叫 share，不能等 toBlob
-    shareRes = { won, pct, passed, day, side, meta: $('#r-meta').textContent, fail: f.textContent, title: t.firstChild.textContent, en: /^[A-Za-z]/.test(t.firstChild.textContent) ? '' : en, date: level.date, practice: level.practice, easy };
+    shareRes = { won, pct, passed, day, side, meta: $('#r-meta').textContent, fail: f.textContent, title: t.firstChild.textContent, en: /^[A-Za-z]/.test(t.firstChild.textContent) ? '' : en, date: level.date, practice: level.practice, mode };
     shareBlob = null;
     const sr = shareRes;
     try { makeCard(sr).toBlob(b => { if (shareRes === sr) shareBlob = b; }, 'image/png'); } catch (e) {}
@@ -360,7 +371,7 @@
     const sideT = r.side === 'long' ? T('做多') : T('做空');
     const text = r.won ? T('我在《多空跑酷》{0}跑完了一整天的比特幣行情，你也來試試？', sideT)
       : T('我在《多空跑酷》{0}跑到 {1}% 就爆倉了，你能跑完嗎？', sideT, fmtPct(r.pct));
-    const name = 'longshort_' + (r.practice ? 'practice' : r.date) + '_' + r.side + (r.easy ? '_easy' : '') + '.png';
+    const name = 'longshort_' + (r.practice ? 'practice' : r.date) + '_' + r.side + (r.mode === 'normal' ? '' : '_' + r.mode) + '.png';
     let blob = shareBlob;
     if (blob) {
       const file = new File([blob], name, { type: 'image/png' });
@@ -465,7 +476,7 @@
     // 角色（自己那面）＋另一面的淡影子
     if (S) {
       const h = S.h;
-      drawRunner(side, h, 1);
+      drawRunner(side, h, S.inv > 0 && Math.floor(S.inv / 8) % 2 ? 0.25 : 1);   // 扣心後無敵：閃爍
       drawRunner(side === 'long' ? 'short' : 'long', h, 0.1);
       if (S.ground && S.armed && S.holding) drawCharge(side, S.charge / C.PHYS.chargeMax);
     } else {
@@ -489,7 +500,17 @@
     ctx.fillStyle = COL.long; ctx.fillText('▲ ' + T('做多') + ' LONG', 14, 26);
     ctx.fillStyle = COL.short; ctx.fillText('▼ ' + T('做空') + ' SHORT', 14, VH - 14);
     ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(201,209,217,.6)'; ctx.font = '12px system-ui, sans-serif';
-    if (level) ctx.fillText((level.practice ? T('練習模式・假資料') : 'BTC / 5m・' + level.date) + (easy ? T('・簡單模式') : ''), VW / 2, 24);
+    if (level) ctx.fillText((level.practice ? T('練習模式・假資料') : 'BTC / 5m・' + level.date) + modeTag(), VW / 2, 24);
+    // 心：正上方中間（右上角是靜音／暫停鈕），有幾顆畫幾顆（極限模式只有一顆、不畫）
+    if (S && S.maxHp > 1) {
+      ctx.font = 'bold 22px system-ui, sans-serif'; ctx.textAlign = 'center';
+      const pulse = S.inv > 0 && S.i - S.hitAt < 30;
+      for (let n = 0; n < S.maxHp; n++) {
+        const alive = n < S.hp;
+        ctx.fillStyle = alive ? '#ff6b81' : 'rgba(139,148,158,.4)';
+        ctx.fillText(alive ? '♥' : '♡', VW / 2 + (n - (S.maxHp - 1) / 2) * 28, 52 + (pulse && n === S.hp ? -5 : 0));
+      }
+    }
     // HUD：進度條、時間、百分比
     if (S && level) {
       const span = C.END_X - x0;
