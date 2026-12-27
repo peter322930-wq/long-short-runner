@@ -48,6 +48,28 @@ ok(H(T[18]) > H(T[0]) + 30 && H(T[36]) > H(T[18]) + 30, '短按和長按高度�
   ok(s3.jumps === 1 && s3.charge === 0, '取消後放開不會跳');
 }
 
+// ── 簡單模式物理：站得上去、撞側邊才死、走出邊緣會掉、邊緣 6 步內還能跳 ──
+{
+  const need = new Float32Array(C.N_TICKS + 200);
+  for (let i = 100; i <= 400; i++) need[i] = 30;
+  const run = (easy, evs, until, nd) => { const s = C.newState(easy); while (!s.dead && !s.done && s.i < until) C.step(s, evs[s.i] || null, nd || need); return s; };
+  ok(run(true, {}, 500).dead && run(true, {}, 500).i === 100, '簡單模式：不跳要撞側邊死在第 100 步');
+  const jump = { 60: { press: true }, 72: { release: true } };
+  const a = run(true, jump, 300);
+  ok(!a.dead && a.ground && a.h === 30, '簡單模式：跳上去要站在 30 高的頂端');
+  const b = run(true, jump, 470);
+  ok(!b.dead && b.ground && b.h === 0, '簡單模式：走出邊緣要掉回地面');
+  ok(run(false, jump, 300).dead, '一般模式：同樣的跳法要撞死（不能站上去）');
+  const c1 = run(true, Object.assign({}, jump, { 396: { press: true }, 403: { release: true } }), 470);
+  ok(c1.jumps === 2, '簡單模式：走出邊緣後 6 步內放開還能跳');
+  const c2 = run(true, Object.assign({}, jump, { 396: { press: true }, 412: { release: true } }), 470);
+  ok(c2.jumps === 1, '簡單模式：超過 6 步才放開不能跳');
+  const zero = new Float32Array(C.N_TICKS + 200);
+  const z = run(true, {}, 1e9, zero);
+  ok(z.done && !z.dead, '簡單模式：沒障礙一直跑要到終點');
+  console.log('簡單模式物理：檢查完');
+}
+
 // ── 生成＋驗證 ──
 function check(name, data, expectOk) {
   const t0 = Date.now();
@@ -75,7 +97,15 @@ function check(name, data, expectOk) {
   const L2 = C.buildLevel(JSON.parse(JSON.stringify(data)));
   ok(L2.hash === L.hash, name + ' 重算雜湊不一樣');
   const hMax = s => Math.max(0, ...L.sides[s].obstacles.map(o => o.h));
-  console.log(`  ${name}：OK 雜湊 ${L.hash}｜漲 ${up} 跌 ${dn} 平 ${288 - up - dn}｜修復 做多 ${L.sides.long.repairs}（${L.sides.long.mode}）做空 ${L.sides.short.repairs}（${L.sides.short.mode}）｜最高 ${hMax('long')}/${hMax('short')}｜跳 ${L.sides.long.witness.length}/${L.sides.short.witness.length} 次｜${ms}ms`);
+  // 簡單模式：同一張地圖兩面都要找得到路線、回放到終點
+  const te = Date.now(), ez = {};
+  for (const side of ['long', 'short']) {
+    const e = C.easySide(L, side);
+    ok(e && e.ok, `${name} ${side} 簡單模式驗證不過`);
+    ez[side] = e && e.ok ? e.witness.length : '✗';
+  }
+  const ems = Date.now() - te;
+  console.log(`  ${name}：OK 雜湊 ${L.hash}｜漲 ${up} 跌 ${dn} 平 ${288 - up - dn}｜修復 做多 ${L.sides.long.repairs}（${L.sides.long.mode}）做空 ${L.sides.short.repairs}（${L.sides.short.mode}）｜最高 ${hMax('long')}/${hMax('short')}｜跳 ${L.sides.long.witness.length}/${L.sides.short.witness.length} 次｜${ms}ms｜簡單 跳 ${ez.long}/${ez.short} 次 ${ems}ms`);
   return L;
 }
 

@@ -18,6 +18,7 @@
   let readyT = 0, acc = 0, playTicks = 0, shake = 0, flash = 0, deathFx = null;
   const queue = [];          // 等著在下一個物理步處理的輸入
   let witnessEv = null;
+  let easy = store.get('mode', 'normal') === 'easy';   // 簡單模式：K 線可以站上去，只有撞側邊才爆倉
 
   // ── 本機紀錄（版本化）──
   const REC_V = 1;
@@ -25,7 +26,7 @@
     const r = store.get('rec', null);
     return r && r.v === REC_V && r.d ? r : { v: REC_V, d: {} };
   }
-  function recKey() { return level.practice ? 'practice' : level.date + '|' + level.hash; }
+  function recKey() { return (level.practice ? 'practice' : level.date + '|' + level.hash) + (easy ? '|easy' : ''); }
   function rec(sd) {
     const r = recAll(), k = recKey();
     const d = r.d[k] || {};
@@ -99,7 +100,22 @@
     refreshBest();
     phase = 'select';
     showStart('ready');
+    if (easy) prepEasy();
   }
+  // 簡單模式的路線驗證比較花時間：選了才算，兩面分開算、不要一次卡住畫面
+  function prepEasy() {
+    const L = level;
+    setTimeout(() => { if (level === L) C.easySide(L, 'long'); setTimeout(() => { if (level === L) C.easySide(L, 'short'); }, 20); }, 20);
+  }
+  function setMode(e) {
+    easy = e; store.set('mode', e ? 'easy' : 'normal');
+    $('#m-normal').setAttribute('aria-pressed', String(!e)); $('#m-easy').setAttribute('aria-pressed', String(e));
+    $('#m-note').textContent = e ? T('簡單模式：K 線變成平台，可以跳上去站著，只有撞到側邊才爆倉。成績跟一般模式分開記。') : T('一般模式：碰到 K 線就爆倉。');
+    if (level) { refreshBest(); if (e) prepEasy(); }
+  }
+  $('#m-normal').onclick = () => setMode(false);
+  $('#m-easy').onclick = () => setMode(true);
+  setMode(easy);
   function refreshBest() {
     const a = rec('long'), b = rec('short');
     $('#s-best').textContent = (a.tries || b.tries) ? T('今天最佳：做多 {0}%・做空 {1}%（挑戰 {2} 次、過關 {3} 次）', fmtPct(a.best), fmtPct(b.best), a.tries + b.tries, a.wins + b.wins) : '';
@@ -110,12 +126,18 @@
   function begin(sd) {
     side = sd;
     need = level.sides[sd].need;
-    S = C.newState();
+    let wit = level.sides[sd].witness;
+    if (easy) {
+      const e = C.easySide(level, sd);
+      if (!e || !e.ok) { WJ.toast(T('這張地圖的簡單模式沒驗證過，先玩一般模式'), 2600); setMode(false); return; }
+      wit = e.witness;
+    }
+    S = C.newState(easy);
     queue.length = 0; acc = 0; playTicks = 0; shake = 0; flash = 0; deathFx = null;
     witnessEv = null;
     if (DEV_WITNESS) {
       witnessEv = new Map();
-      for (const [p, r] of level.sides[sd].witness) {
+      for (const [p, r] of wit) {
         if (p === r) witnessEv.set(p, { press: true, release: true });
         else { witnessEv.set(p, { press: true }); witnessEv.set(r, { release: true }); }
       }
@@ -230,7 +252,7 @@
     const en = won ? (side === 'long' ? 'LONG SUCCESS' : 'SHORT SUCCESS') : 'LIQUIDATED';
     if (!/^[A-Za-z]/.test(t.textContent)) { const sm = document.createElement('small'); sm.className = 'en'; sm.style.cssText = 'display:block;font-size:12px;letter-spacing:.1em;opacity:.7'; sm.textContent = en; t.appendChild(sm); }
     t.className = won ? 'win' : 'lose';
-    $('#r-meta').textContent = (level.practice ? T('練習模式・假資料') : T('{0}・BTC/USDT 5 分鐘', level.date)) + '・' + (side === 'long' ? T('做多') : T('做空'));
+    $('#r-meta').textContent = (level.practice ? T('練習模式・假資料') : T('{0}・BTC/USDT 5 分鐘', level.date)) + '・' + (side === 'long' ? T('做多') : T('做空')) + (easy ? T('・簡單模式') : '');
     const cs = level.candles, o0 = cs[0][1], c1 = cs[cs.length - 1][4];
     const day = (c1 - o0) / o0 * 100;
     const dEl = $('#r-day');
@@ -254,7 +276,7 @@
     drawSpark(won ? -1 : passed);
     $('#over').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     // 分享圖先畫好：iOS 要在點擊當下就呼叫 share，不能等 toBlob
-    shareRes = { won, pct, passed, day, side, meta: $('#r-meta').textContent, fail: f.textContent, title: t.firstChild.textContent, en: /^[A-Za-z]/.test(t.firstChild.textContent) ? '' : en, date: level.date, practice: level.practice };
+    shareRes = { won, pct, passed, day, side, meta: $('#r-meta').textContent, fail: f.textContent, title: t.firstChild.textContent, en: /^[A-Za-z]/.test(t.firstChild.textContent) ? '' : en, date: level.date, practice: level.practice, easy };
     shareBlob = null;
     const sr = shareRes;
     try { makeCard(sr).toBlob(b => { if (shareRes === sr) shareBlob = b; }, 'image/png'); } catch (e) {}
@@ -338,7 +360,7 @@
     const sideT = r.side === 'long' ? T('做多') : T('做空');
     const text = r.won ? T('我在《多空跑酷》{0}跑完了一整天的比特幣行情，你也來試試？', sideT)
       : T('我在《多空跑酷》{0}跑到 {1}% 就爆倉了，你能跑完嗎？', sideT, fmtPct(r.pct));
-    const name = 'longshort_' + (r.practice ? 'practice' : r.date) + '_' + r.side + '.png';
+    const name = 'longshort_' + (r.practice ? 'practice' : r.date) + '_' + r.side + (r.easy ? '_easy' : '') + '.png';
     let blob = shareBlob;
     if (blob) {
       const file = new File([blob], name, { type: 'image/png' });
@@ -467,7 +489,7 @@
     ctx.fillStyle = COL.long; ctx.fillText('▲ ' + T('做多') + ' LONG', 14, 26);
     ctx.fillStyle = COL.short; ctx.fillText('▼ ' + T('做空') + ' SHORT', 14, VH - 14);
     ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(201,209,217,.6)'; ctx.font = '12px system-ui, sans-serif';
-    if (level) ctx.fillText((level.practice ? T('練習模式・假資料') : 'BTC / 5m・' + level.date), VW / 2, 24);
+    if (level) ctx.fillText((level.practice ? T('練習模式・假資料') : 'BTC / 5m・' + level.date) + (easy ? T('・簡單模式') : ''), VW / 2, 24);
     // HUD：進度條、時間、百分比
     if (S && level) {
       const span = C.END_X - x0;

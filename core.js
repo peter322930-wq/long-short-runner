@@ -48,10 +48,13 @@
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
   // ════════ 物理 ════════
-  function newState() {
+  // easy＝簡單模式：K 線變成可以站上去的平台，只有撞到側邊才算爆倉
+  function newState(easy) {
     return { i: 0, h: 0, vh: 0, ground: true, holding: false, armed: false, charge: 0,
-      airPress: -1, airTap: false, autoJump: false, dead: false, done: false, jumps: 0 };
+      airPress: -1, airTap: false, autoJump: false, dead: false, done: false, jumps: 0,
+      easy: !!easy, coyote: 0 };
   }
+  const COYOTE = 6;   // 簡單模式：走出平台邊緣後 6 步（50 ms）內還能起跳
   function cancel(s) { s.holding = false; s.armed = false; s.charge = 0; s.airPress = -1; s.airTap = false; s.autoJump = false; }
   function jumpV(charge) { return lerp(PHYS.vMin, PHYS.vMax, Math.min(charge, PHYS.chargeMax) / PHYS.chargeMax); }
 
@@ -59,46 +62,68 @@
   function step(s, ev, need) {
     if (s.dead || s.done) return s;
     let jump = -1;
+    const foot = s.ground || s.coyote > 0;   // 一般模式 coyote 永遠是 0，等於 s.ground
     // 1. 地面蓄力：按住中每一步 +1（按下的那一步不算）
-    if (s.ground && s.armed && s.holding) s.charge = Math.min(PHYS.chargeMax, s.charge + 1);
+    if (foot && s.armed && s.holding) s.charge = Math.min(PHYS.chargeMax, s.charge + 1);
     if (s.autoJump && s.ground) { jump = 0; s.autoJump = false; }
     // 2. 輸入
     if (ev) {
       if (ev.cancel) cancel(s);
       if (ev.press) {
         s.holding = true;
-        if (s.ground) { s.armed = true; s.charge = 0; }
+        if (foot) { s.armed = true; s.charge = 0; }
         else { s.airPress = s.i; s.airTap = false; s.armed = false; }
       }
       if (ev.release) {
-        if (s.ground && s.armed && s.holding) jump = s.charge;
+        if (foot && s.armed && s.holding) jump = s.charge;
         else if (!s.ground && s.airPress >= 0) s.airTap = true;
         s.holding = false; s.armed = false;
       }
     }
     // 3. 起跳
-    if (jump >= 0 && s.ground) {
-      s.vh = jumpV(jump); s.ground = false; s.armed = false; s.charge = 0; s.jumps++;
+    if (jump >= 0 && foot) {
+      s.vh = jumpV(jump); s.ground = false; s.coyote = 0; s.armed = false; s.charge = 0; s.jumps++;
     }
     // 4. 移動（半隱式尤拉）
+    const h0 = s.h;
     s.i++;
+    if (s.easy) {
+      // 簡單模式：腳下的高度＝這一步重疊到的障礙頂端（need），從上面下來就站上去，從側面撞到才死
+      const floor = need[s.i] || 0;
+      if (s.coyote > 0) s.coyote--;
+      if (s.ground) {
+        if (floor > s.h) { s.dead = true; return s; }                     // 跑著撞到側邊
+        if (floor < s.h) { s.ground = false; s.vh = 0; s.coyote = COYOTE; }   // 走出平台邊緣，開始往下掉
+      }
+      if (!s.ground) {
+        s.vh -= PHYS.g * DT;
+        s.h += s.vh * DT;
+        if (s.h <= floor) {
+          if (h0 < floor) { s.dead = true; return s; }   // 還沒高過頂端就碰到＝撞側邊
+          landOn(s, floor);
+        }
+      }
+      if (s.i >= END_I) s.done = true;
+      return s;
+    }
     if (!s.ground) {
       s.vh -= PHYS.g * DT;
       s.h += s.vh * DT;
-      if (s.h <= 0) {
-        s.h = 0; s.vh = 0; s.ground = true;
-        // 輸入緩衝：落地前 100 ms 內按的，只算一次
-        if (s.airPress >= 0 && s.i - s.airPress <= PHYS.bufferTicks) {
-          if (s.holding) { s.armed = true; s.charge = 0; }
-          else if (s.airTap) s.autoJump = true;
-        }
-        s.airPress = -1; s.airTap = false;
-      }
+      if (s.h <= 0) landOn(s, 0);
     }
     // 5. 碰撞、終點
     if (s.h < (need[s.i] || 0)) s.dead = true;
     else if (s.i >= END_I) s.done = true;
     return s;
+  }
+  function landOn(s, floor) {
+    s.h = floor; s.vh = 0; s.ground = true; s.coyote = 0;
+    // 輸入緩衝：落地前 100 ms 內按的，只算一次
+    if (s.airPress >= 0 && s.i - s.airPress <= PHYS.bufferTicks) {
+      if (s.holding) { s.armed = true; s.charge = 0; }
+      else if (s.airTap) s.autoJump = true;
+    }
+    s.airPress = -1; s.airTap = false;
   }
 
   // 碰撞高度表：need[i]＝角色左緣在 x=2i 時，碰撞寬度範圍內最高的障礙高度（0＝這一步站地上安全）
@@ -289,9 +314,84 @@
     return { run, invalidate };
   }
 
+  // ── 簡單模式的驗證：可以站在障礙上，地面高度一直變，直接用 step() 搜尋 ──
+  // 節點＝「剛站穩在某個高度」的狀態；每個節點試各種放開時間 × 蓄力，落點越遠的先試（深度優先、走過的不再走）。
+  // 一樣只接受放開時間前後各 window 步都不會死的跳躍。
+  function solveEasy(need, opts) {
+    const W = (opts && opts.window != null) ? opts.window : GEN.window;
+    const CH = [36, 30, 24, 18, 12, 6, 0];
+    const seen = new Set(), segBest = new Map();
+    const cp = s => Object.assign({}, s);
+    let far = 0, sims = 0;
+    const LIMIT = 6e6;   // 模擬步數上限（防止極端資料卡住瀏覽器）
+    // 從 s0 開始：按 p 步按下、r 步放開（p<0＝不按），跑到下一次站穩／死／終點
+    function sim(s0, p, r) {
+      const s = cp(s0);
+      let left = false;
+      while (!s.dead && !s.done) {
+        const ev = s.i === p && s.i === r ? { press: true, release: true } : s.i === p ? { press: true } : s.i === r ? { release: true } : null;
+        step(s, ev, need); sims++;
+        if (!s.ground) left = true;
+        else if (left && (p < 0 || s.i > r)) break;
+        if (sims > LIMIT) return null;
+      }
+      return s;
+    }
+    function dfs(s0, jumps) {
+      if (sims > LIMIT) return null;
+      const key = s0.i + ':' + Math.round(s0.h);
+      if (seen.has(key)) return null;
+      seen.add(key);
+      if (s0.i > far) far = s0.i;
+      // 不按鍵能在這塊地上站到第幾步；順便存每一步的狀態，之後從按下那一步直接開始模擬
+      const snaps = [];
+      const t = cp(s0);
+      while (!t.dead && !t.done && t.ground) { snaps.push(cp(t)); step(t, null, need); sims++; }
+      if (t.done) return jumps;
+      const lastG = t.i - 1;
+      // 同一塊地（同高度、同一個盡頭）已經從更早的落點試過＝這次只會更差
+      const sk = lastG + ':' + Math.round(s0.h);
+      if (segBest.has(sk) && segBest.get(sk) <= s0.i) return null;
+      segBest.set(sk, s0.i);
+      const from = (p) => (p >= s0.i && p - s0.i < snaps.length ? snaps[p - s0.i] : s0);
+      // 依序試：越晚放開、蓄越滿的先試（通常飛最遠）；一找到能接下去的就不再試別的；最後才試「不跳、直接走下平台」
+      const tried = new Set();
+      const tryKid = (p, r) => {
+        const e = p < 0 ? sim(snaps[snaps.length - 1] || s0, -1, -1) : sim(from(p), p, r);
+        if (!e || e.dead) return null;
+        const kk = e.i + ':' + Math.round(e.h);
+        if (tried.has(kk) || seen.has(kk)) return null;
+        if (p >= 0) {   // 容錯：放開時間 ±W 步都不能死
+          for (let d = -W; d <= W; d++) {
+            if (!d) continue;
+            const rr = Math.max(s0.i, r + d), pp = Math.min(p, rr);
+            const v = sim(from(pp), pp, rr);
+            if (!v || v.dead) return null;
+          }
+        }
+        tried.add(kk);
+        const next = p >= 0 ? jumps.concat([[p, r]]) : jumps;
+        if (e.done) return next;
+        return dfs(e, next);
+      };
+      for (let r = lastG; r >= s0.i; r -= 2) {
+        for (const c0 of CH) {
+          const c = Math.min(c0, r - s0.i);
+          if (c !== c0 && c0 !== CH[0]) continue;   // 地面不夠長：只試「從站穩那一步就按」一次
+          const res = tryKid(r - c, r);
+          if (res) return res;
+          if (sims > LIMIT) return null;
+        }
+      }
+      return tryKid(-1, -1);
+    }
+    const jumps = dfs(newState(true), []);
+    return jumps ? { ok: true, jumps, sims } : { ok: false, far, sims };
+  }
+
   // 用真正的遊戲物理照 witness 從頭跑到尾
-  function replay(need, jumps) {
-    const s = newState();
+  function replay(need, jumps, easy) {
+    const s = newState(easy);
     const ev = new Map();
     for (const [p, r] of jumps) {
       if (p === r) ev.set(p, { press: true, release: true });
@@ -344,6 +444,17 @@
     return { ok: false, reason: '修復次數用完', repairs };
   }
 
+  // 簡單模式（站得上 K 線）用同一張地圖，另外驗證一次；比較花時間，選了簡單模式才算，算完記在關卡裡
+  function easySide(L, side) {
+    const sd = L.sides[side];
+    if (!sd) return null;
+    if (!sd.easy) {
+      const e = solveEasy(sd.need);
+      const ok = e.ok && replay(sd.need, e.jumps, true).ok;
+      sd.easy = { ok, witness: ok ? e.jumps : null };
+    }
+    return sd.easy;
+  }
   // 整天的關卡（兩面都要過，同一個時間軸）
   function buildLevel(data) {
     const t0 = Date.now();
@@ -386,5 +497,5 @@
   }
 
   return { PHYS, GEN, STEP, END_X, END_I, N_SLOTS, N_TICKS, newState, step, cancel, buildNeed, trajectories,
-    validateCandles, candleStats, shapeFor, solveSide, replay, buildLevel, practiceData, fnv };
+    validateCandles, candleStats, shapeFor, solveSide, solveEasy, easySide, replay, COYOTE, buildLevel, practiceData, fnv };
 });
