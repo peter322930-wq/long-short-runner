@@ -228,6 +228,7 @@
       if (a === 'press' && queue[0] === 'release') { queue.shift(); ev.release = true; }
     }
     const wasGround = S.ground, j0 = S.jumps, hp0 = S.hp;
+    S.ph = S.h;   // 上一步的高度：畫面在兩個物理步之間內插用（不影響物理）
     C.step(S, ev, need);
     playTicks++;
     if (S.hp < hp0 && !S.dead) {   // 扣一顆心：晃一下、閃紅、短音效，繼續跑
@@ -418,7 +419,11 @@
   function draw(dtv) {
     view.apply(ctx);
     ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, VW, VH);
-    const px = S ? S.i * C.STEP : 0;
+    // 物理 120 步／秒、畫面跟螢幕走：每格跑的步數不一定一樣（1、2、3 步），直接畫最新一步捲動會一頓一頓的。
+    // 所以畫「上一步 → 這一步」之間的位置（a＝累積到一半的時間），捲動速度每格都一樣（晚 1 步＝8 毫秒，看不出來）。
+    const a = S && phase === 'play' && S.i > 0 ? Math.min(1, acc * C.PHYS.hz) : 1;
+    const px = S ? (S.i - 1 + a) * C.STEP : 0;
+    const hNow = S ? (S.ph === undefined ? S.h : S.ph + (S.h - S.ph) * a) : 0;
     const cam = px - PX;
     let sx = 0, sy = 0;
     if (shake > 0) { sx = (Math.random() - 0.5) * 10 * shake; sy = (Math.random() - 0.5) * 10 * shake; }
@@ -475,7 +480,7 @@
     ctx.fillStyle = '#c9d1d9'; ctx.fillRect(0, CY - 1.5, VW, 3);
     // 角色（自己那面）＋另一面的淡影子
     if (S) {
-      const h = S.h;
+      const h = hNow;
       drawRunner(side, h, S.inv > 0 && Math.floor(S.inv / 8) % 2 ? 0.25 : 1);   // 扣心後無敵：閃爍
       drawRunner(side === 'long' ? 'short' : 'long', h, 0.1);
       if (S.ground && S.armed && S.holding) drawCharge(side, S.charge / C.PHYS.chargeMax);
@@ -573,6 +578,7 @@
   }
 
   // ── 主迴圈：畫面跟螢幕更新，物理固定 120 步／秒 ──
+  let wasPlaying = false;
   WJ.canvas.loop((dt) => {
     if (phase === 'ready') {
       readyT -= dt;
@@ -585,8 +591,10 @@
     }
     if (shake > 0) shake = Math.max(0, shake - dt);
     if (flash > 0) flash = Math.max(0, flash - dt * 2.5);
+    const playing = phase === 'play' || phase === 'ready';
+    if (playing !== wasPlaying) { wasPlaying = playing; document.documentElement.classList.toggle('ls-playing', playing); }   // 玩的時候關掉下方工具列的毛玻璃（手機上每格重算很吃效能）
     draw(dt);
-  });
+  }, { fps: 120 });   // 跑酷要每格都畫：限 60 格在 90／120Hz 手機上會變成「一格長一格短」，捲動看起來一頓一頓（120 以下的螢幕等於不限）
 
   window.__ls = { get level() { return level; }, get S() { return S; }, get phase() { return phase; }, begin };
   if (/practice/.test(location.hash)) $('#practice').click(); else load();
