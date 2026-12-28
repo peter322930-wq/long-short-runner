@@ -38,6 +38,14 @@
   .ls-card .btns button { margin: 10px 4px 0; min-height: 44px; padding: 0 20px; font-size: 16px; font-weight: 700; border-radius: 999px; border: 1px solid #58a6ff; background: #1f6feb; color: #fff; cursor: pointer; }
   .ls-card .btns button.ghost { background: transparent; }
   .ls-card .btns button.ls-share { background: #238636; border-color: #3fb950; min-width: 200px; }
+  .ls-top button.on { border-color: #3fb950; }
+  .ls-card .btns button:disabled { opacity: .4; cursor: default; }
+  .ls-pick { position: relative; display: inline-flex; align-items: center; justify-content: center; margin: 10px 4px 0; min-height: 44px; min-width: 200px; padding: 0 20px; font-size: 16px; font-weight: 700; border-radius: 999px; border: 1px solid #3fb950; background: #238636; color: #fff; cursor: pointer; box-sizing: border-box; }
+  .ls-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  #mus-now { word-break: break-all; }
+  .ls-vol { display: flex; align-items: center; gap: 10px; justify-content: center; margin: 10px 0 2px; font-size: 14px; }
+  .ls-vol input { flex: 1; max-width: 220px; accent-color: #58a6ff; }
+  #mus-volt { min-width: 3em; text-align: left; opacity: .8; }
   .ls-res h2 { font-size: 26px; }
   .ls-res h2.win { color: #3fb950; } .ls-res h2.lose { color: #f85149; }
   #spark { width: 100%; height: 70px; display: block; margin: 6px 0; }
@@ -66,7 +74,7 @@
   <div class="ls-play" id="play">
   <div class="ls-stage">
     <canvas id="game" width="800" height="480" aria-label="中間一條水平線，上面做多、下面做空，K 線變成的障礙物"></canvas>
-    <div class="ls-top"><button type="button" id="mute" aria-label="音效">🔊</button><button type="button" id="pause" aria-label="暫停" hidden>⏸</button></div>
+    <div class="ls-top"><button type="button" id="mus-btn" aria-label="我的音樂">🎵</button><button type="button" id="mute" aria-label="音效">🔊</button><button type="button" id="pause" aria-label="暫停" hidden>⏸</button></div>
 
     <div class="ls-over" id="paused" hidden>
       <div class="ls-card"><h2>暫停</h2><p class="sub">繼續之後有一秒準備時間。</p>
@@ -74,6 +82,18 @@
     </div>
 
   </div>
+    <div class="ls-panel" id="music" hidden>
+      <div class="ls-card ls-mus">
+        <h2>🎵 我的音樂</h2>
+        <p class="sub">遊戲沒有配樂，可以放你自己裝置裡的音樂檔當背景音樂，一次可以選很多首。</p>
+        <div class="btns"><label class="ls-pick" id="mus-pick">📂 選音樂檔<input type="file" id="mus-file" multiple accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac"></label></div>
+        <p class="sub" id="mus-now"></p>
+        <div class="btns"><button type="button" id="mus-on" aria-pressed="true">🎵 音樂開</button><button type="button" class="ghost" id="mus-next">下一首</button><button type="button" class="ghost" id="mus-clear">清空</button></div>
+        <label class="ls-vol"><span>音樂音量</span><input type="range" id="mus-vol" min="0" max="100" step="5"><span id="mus-volt"></span></label>
+        <p class="sub">音樂只在你這台裝置播放，不會上傳。直播或錄影時請自己留意音樂版權。</p>
+        <div class="btns"><button type="button" class="ghost" id="mus-close">關閉</button></div>
+      </div>
+    </div>
     <div class="ls-panel" id="start">
       <div class="ls-card">
         <h2>多空跑酷</h2>
@@ -128,6 +148,7 @@
     <li>有 5 顆心：撞到扣一顆，角色閃爍的 1 秒內穿過障礙不會再扣；5 顆扣完就「爆倉」，從頭再來，地圖不會變。跑完 288 根 K 線就過關。</li>
     <li>覺得太難可以切「簡單」：K 線變成平台，可以跳上去站著、從上面跑過去，掉下來也沒事，只有從側邊撞上去才扣心。地圖一樣，成績分開記。</li>
     <li>想挑戰就切「極限」：沒有心，碰到 K 線就直接爆倉。</li>
+    <li>想邊聽歌邊跑：按畫面右上角的 🎵，選你自己裝置裡的音樂檔當背景音樂。檔案只在你的瀏覽器裡播放、不會上傳，下次打開還記得。</li>
     <li>每張地圖上線前都用遊戲本身的物理驗證過：做多、做空兩面都有跳得過去的路線。太誇張的行情會被縮小成跳得過的障礙，但漲跌的方向和時間不會動。</li>
   </ol>
   <footer>行情是 BTC/USDT 的公開 5 分鐘 K 線（台灣時間 00:00 到隔天 00:00，每天 288 根），線上版每天早上自動換成昨天的；這份原始碼附了幾天的範例資料。做多、做空、爆倉都只是遊戲用語：這裡沒有交易、下注、儲值，也不是投資建議。成績只存在你的瀏覽器裡。原始碼公開在 <a href="https://github.com/peter322930-wq/long-short-runner" rel="noopener">GitHub</a>（不可商用授權）。</footer>
@@ -138,5 +159,6 @@
 <script src="lib/wj-sfx.js?v=1"></script>
 <script src="core.js?v=4"></script>
 <script src="longshort.js?v=7"></script>
+<script src="mymusic.js?v=1"></script>
 </body>
 </html>
