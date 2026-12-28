@@ -18,11 +18,11 @@
   let readyT = 0, acc = 0, playTicks = 0, shake = 0, flash = 0, deathFx = null;
   const queue = [];          // 等著在下一個物理步處理的輸入
   let witnessEv = null;
-  // 難度：normal＝3 顆心；easy＝K 線可以站上去、只有撞側邊才扣心（也是 3 顆心）；extreme＝極限，一碰就爆倉（原本的玩法）
+  // 難度：normal＝5 顆心；easy＝K 線可以站上去、只有撞側邊才扣心（也是 5 顆心）；extreme＝極限，一碰就爆倉（原本的玩法）
   const MODES = ['normal', 'easy', 'extreme'];
   let mode = store.get('mode', 'normal'); if (MODES.indexOf(mode) < 0) mode = 'normal';
   let easy = mode === 'easy';
-  const hearts = () => (mode === 'extreme' ? 1 : 3);
+  const hearts = () => (mode === 'extreme' ? 1 : 5);
   const modeTag = () => (mode === 'easy' ? T('・簡單模式') : mode === 'extreme' ? T('・極限模式') : '');
 
   // ── 本機紀錄（版本化）──
@@ -31,7 +31,7 @@
     const r = store.get('rec', null);
     return r && r.v === REC_V && r.d ? r : { v: REC_V, d: {} };
   }
-  function recKey() { return (level.practice ? 'practice' : level.date + '|' + level.hash) + ({ normal: '|h3', easy: '|easy|h3', extreme: '' })[mode]; }   // 極限沿用舊的鍵（以前的成績都是一碰就死）
+  function recKey() { return (level.practice ? 'practice' : level.date + '|' + level.hash) + ({ normal: '|h5', easy: '|easy|h5', extreme: '' })[mode]; }   // 極限沿用舊的鍵（以前的成績都是一碰就死）
   function rec(sd) {
     const r = recAll(), k = recKey();
     const d = r.d[k] || {};
@@ -115,9 +115,9 @@
   function setMode(m) {
     mode = m; easy = m === 'easy'; store.set('mode', m);
     for (const k of MODES) $('#m-' + k).setAttribute('aria-pressed', String(k === m));
-    $('#m-note').textContent = m === 'easy' ? T('簡單模式：K 線變成平台，可以跳上去站著，只有撞到側邊才扣心。一樣有 3 顆心。')
+    $('#m-note').textContent = m === 'easy' ? T('簡單模式：K 線變成平台，可以跳上去站著，只有撞到側邊才扣心。一樣有 5 顆心。')
       : m === 'extreme' ? T('極限模式：沒有心，碰到 K 線就爆倉。')
-      : T('一般模式：有 3 顆心，碰到 K 線扣一顆、閃爍 1 秒不會再扣，3 顆扣完才爆倉。');
+      : T('一般模式：有 5 顆心，碰到 K 線扣一顆、閃爍 1 秒不會再扣，5 顆扣完才爆倉。');
     if (level) { refreshBest(); if (easy) prepEasy(); }
   }
   for (const k of MODES) $('#m-' + k).onclick = () => setMode(k);
