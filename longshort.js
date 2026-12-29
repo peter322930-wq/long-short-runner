@@ -11,6 +11,9 @@
   const sfx = (n) => { try { WJ.sfx.play(n); } catch (e) {} };
   const beep = (...a) => { try { WJ.sfx.beep(...a); } catch (e) {} };
   const DEV_WITNESS = /witness/.test(location.hash);   // 開發用：照驗證路線自動跑（正常挑戰不會有）
+  // 跑步動畫圖：一排 8 格（主人給的 8 張原圖，不補幀）、每格 76×96、腳底下面留 6 格透明；載不到（或網址加 #oldrunner）就用原本畫線的火柴人
+  const RUN_SHEET = { img: new Image(), ok: false, n: 8, cw: 76, ch: 96, pad: 6, airFrame: 3 };
+  if (!/oldrunner/.test(location.hash)) { RUN_SHEET.img.onload = () => { RUN_SHEET.ok = true; }; RUN_SHEET.img.src = 'runner_sheet.png?v=2'; }
 
   // ── 狀態 ──
   let level = null, side = 'long', S = null, need = null;
@@ -545,6 +548,16 @@
     const air = S && !S.ground;
     const crouch = S && S.ground && S.armed && S.holding ? 4 * (S.charge / C.PHYS.chargeMax) : 0;
     const cx = PX + 11;
+    if (RUN_SHEET.ok) {                                // 跑步動畫圖（主人給的 8 張原圖，不補幀）
+      const n = RUN_SHEET.n, cw = RUN_SHEET.cw, ch = RUN_SHEET.ch;
+      const k = air ? RUN_SHEET.airFrame : Math.floor((((t / (Math.PI * 2)) % 1) + 1) % 1 * n);
+      const D = 40 - crouch * 1.5, Wd = D * cw / ch, pad = RUN_SHEET.pad * D / ch;
+      ctx.save(); ctx.globalAlpha = alpha;
+      ctx.translate(cx + 2, baseY); if (dir > 0) ctx.scale(1, -1);
+      ctx.drawImage(RUN_SHEET.img, (k % 8) * cw, Math.floor(k / 8) * ch, cw, ch, -Wd / 2, -D + pad, Wd, D);
+      ctx.restore();
+      return;
+    }
     const Y = (u) => baseY + dir * u;                  // u＝離腳底的高度
     ctx.save();
     ctx.globalAlpha = alpha;
