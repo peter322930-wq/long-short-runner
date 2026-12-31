@@ -10,6 +10,8 @@
   const store = WJ.store('longshort');
   const sfx = (n) => { try { WJ.sfx.play(n); } catch (e) {} };
   const beep = (...a) => { try { WJ.sfx.beep(...a); } catch (e) {} };
+  // 打擊感（共用庫 wj-juice）：只管畫面和「時間走多快」，物理、地圖驗證都沒動——停格＝少餵幾步 step()。網址加 #juice=0 關掉、#juice=1.5 加強（比較用）
+  const J = WJ.juice.create({ power: (m => (m ? +m[1] : 1))(/juice=([\d.]+)/.exec(location.hash)) });
   const DEV_WITNESS = /witness/.test(location.hash);   // 開發用：照驗證路線自動跑（正常挑戰不會有）
   // 跑步動畫圖：一排 8 格（主人給的 8 張原圖，不補幀）、每格 76×96、腳底下面留 6 格透明；載不到（或網址加 #oldrunner）就用原本畫線的火柴人
   const RUN_SHEET = { img: new Image(), ok: false, n: 8, cw: 76, ch: 96, pad: 6, airFrame: 3 };
@@ -18,7 +20,9 @@
   // ── 狀態 ──
   let level = null, side = 'long', S = null, need = null;
   let phase = 'loading';     // loading / select / ready / play / paused / over
-  let readyT = 0, acc = 0, playTicks = 0, shake = 0, flash = 0, deathFx = null;
+  let readyT = 0, acc = 0, playTicks = 0;
+  let combo = 0, nextOb = 0, margin = Infinity, lineX = 0, trail = [];   // 連過幾根、下一根是第幾個障礙、這根最近擦過多少、線被踩凹的位置、跳躍軌跡
+  const broken = new Set(), lit = new Map();                              // 被撞碎的 K 線、剛跳過正在發亮的 K 線
   const queue = [];          // 等著在下一個物理步處理的輸入
   let witnessEv = null;
   // 難度：normal＝5 顆心；easy＝K 線可以站上去、只有撞側邊才扣心（也是 5 顆心）；extreme＝極限，一碰就爆倉（原本的玩法）
@@ -142,7 +146,8 @@
       wit = e.witness;
     }
     S = C.newState(easy, hearts());
-    queue.length = 0; acc = 0; playTicks = 0; shake = 0; flash = 0; deathFx = null;
+    queue.length = 0; acc = 0; playTicks = 0;
+    J.reset(); combo = 0; nextOb = 0; margin = Infinity; trail = []; broken.clear(); lit.clear();
     witnessEv = null;
     if (DEV_WITNESS) {
       witnessEv = new Map();
@@ -230,28 +235,89 @@
       ev[a] = true;
       if (a === 'press' && queue[0] === 'release') { queue.shift(); ev.release = true; }
     }
-    const wasGround = S.ground, j0 = S.jumps, hp0 = S.hp;
+    const b = { ground: S.ground, jumps: S.jumps, hp: S.hp, vh: S.vh, h: S.h, charge: S.charge };
     S.ph = S.h;   // 上一步的高度：畫面在兩個物理步之間內插用（不影響物理）
     C.step(S, ev, need);
     playTicks++;
-    if (S.hp < hp0 && !S.dead) {   // 扣一顆心：晃一下、閃紅、短音效，繼續跑
-      shake = 0.22; flash = 0.7;
-      try { WJ.sfx.noise(0.15, 0.12); } catch (e) {}
-      beep(330, 120, 0.22, 0.12, 'square');
-    }
-    if (S.jumps > j0) beep(260 + S.vh * 0.6, 520 + S.vh * 0.8, 0.09, 0.06, 'triangle');
-    if (!wasGround && S.ground) beep(140, 90, 0.04, 0.04, 'sine');
+    feel(b);
     if (S.dead) die();
     else if (S.done) win();
   }
-  function die() {
-    phase = 'dying'; shake = 0.35; flash = 1;
-    deathFx = { t: 0, x: S.i * C.STEP + 11, h: S.h + 16 };
-    try { WJ.sfx.noise(0.35, 0.25); } catch (e) {}
-    beep(220, 60, 0.4, 0.18, 'sawtooth');
-    setTimeout(() => finish(false), 750);
+  // ── 手感：看這一步前後差在哪，決定要噴什麼、震多大、響什麼音 ──
+  const up = () => (side === 'long' ? -1 : 1);                 // 頭的方向（畫面 y）
+  const obCol = () => (side === 'long' ? COL.obsLong : COL.obsShort);
+  const dust = (h, o) => J.burst(S.i * C.STEP + 11, CY + up() * h, Object.assign({ color: ['#c9d1d9', '#8b949e'], dir: up() * Math.PI / 2, spread: 2.6, g: -up() * 500, size: 4, life: 0.4, drag: 3 }, o));
+  const popY = (d) => Math.max(92, Math.min(VH - 60, CY + up() * (S.h + d)));   // 跳得很高時字也不要跑出畫面、不蓋到愛心
+  function feel(b) {
+    const x = S.i * C.STEP;
+    if (S.jumps > b.jumps) {                                    // 起跳：拉長、往後踢灰；蓄越滿踢越多
+      const k = Math.max(0, Math.min(1, (S.vh - C.PHYS.vMin) / (C.PHYS.vMax - C.PHYS.vMin)));
+      J.squash('run', -0.2 - 0.16 * k); dust(b.h, { n: 5 + 9 * k, speed: 90 + 110 * k, vx: -40 });
+      if (k > 0.9) J.ring(x + 11, CY + up() * b.h, { r: 34, color: '#ffd33d' });
+      beep(260 + S.vh * 0.6, 520 + S.vh * 0.8, 0.09, 0.06, 'triangle');
+      trail = [];
+    }
+    if (!b.ground && S.ground) {                                // 落地：壓扁、線被踩凹、灰往兩邊噴；掉得越快越重
+      const k = Math.min(1, -b.vh / C.PHYS.vMax);
+      J.squash('run', 0.14 + 0.2 * k); if (S.h === 0) { J.squash('line', 0.12 + 0.3 * k); lineX = x + 11; }
+      dust(S.h, { n: 4 + 8 * k, speed: 70 + 120 * k, spread: 3.1 });
+      if (k > 0.75) J.shake(0.14 * k);
+      beep(150, 55, 0.05 + 0.05 * k, 0.05 + 0.08 * k, 'sine');
+    }
+    if (S.charge >= C.PHYS.chargeMax && b.charge < C.PHYS.chargeMax) { beep(880, 1175, 0.05, 0.035, 'triangle'); J.squash('run', 0.12); }   // 蓄滿提示音
+    if (!S.ground && S.i % 3 === 0) { trail.push([x + 11, S.h]); if (trail.length > 18) trail.shift(); }
+    else if (S.ground && trail.length && S.i % 2 === 0) trail.shift();
+
+    const obs = level.sides[side].obstacles, hit = S.hp < b.hp;
+    for (let n = nextOb; n < obs.length && obs[n].x < x + 21; n++) {   // 現在重疊到的 K 線：撞進去（或無敵中穿過去）就撞碎，沒撞到就記最近擦過多少
+      const o = obs[n];
+      if (x >= o.x + o.w - 1 || S.dead) continue;
+      if (S.h < o.h) { if (!broken.has(o)) smash(o, hit); }
+      else if (!S.ground) margin = Math.min(margin, S.h - o.h);
+    }
+    if (hit && !S.dead) {                                       // 扣一顆心：停格＋鏡頭往角色撞一下
+      J.stop(0.09); J.shake(0.65); J.kick(0.8); J.flash('#f85149', 0.3); J.squash('run', 0.34); J.buzz(60);
+      J.pop('−1 ♥', x + 11, popY(62), { color: '#ff6b81', size: 24, vx: C.PHYS.speed, rise: 26 });
+      try { WJ.sfx.noise(0.18, 0.2); } catch (e) {}
+      beep(170, 45, 0.24, 0.24, 'square');
+      combo = 0;
+    }
+    while (nextOb < obs.length && x > obs[nextOb].x + obs[nextOb].w) { if (!broken.has(obs[nextOb]) && !S.dead) passed(obs[nextOb]); nextOb++; margin = Infinity; }
   }
-  function win() { phase = 'dying'; sfx('win'); setTimeout(() => finish(true), 500); }
+  function smash(o, first) {
+    broken.add(o);
+    J.burst(o.x + Math.min(o.w, 24) / 2, CY + up() * o.h / 2, { n: 14 + Math.min(20, o.w * o.h / 200), w: Math.min(o.w, 30), h: o.h, color: [obCol(), obCol(), '#ffffff'], speed: 300, dir: 0, spread: 2.6, size: 15, life: 0.95, g: -up() * 700, drag: 1, vx: 120 });
+    if (!first) { J.shake(0.25); try { WJ.sfx.noise(0.08, 0.08); } catch (e) {} }
+  }
+  function passed(o) {                                          // 乾淨跳過一根：音階往上爬一格；擦邊過去的火花比較多；每 10 根一個大的
+    combo++; lit.set(o, S.i);
+    const x = S.i * C.STEP + 11, near = margin < 9, big = combo % 10 === 0;
+    beep(WJ.juice.note(combo - 1), WJ.juice.note(combo - 1), 0.14, 0.05, 'triangle');
+    J.burst(o.x + o.w, CY + up() * o.h, { n: near ? 14 : 4, color: near ? ['#ffd33d', '#ffffff'] : [obCol(), '#ffffff'], speed: near ? 220 : 110, size: near ? 4 : 3, life: 0.4 });
+    if (near) { J.kick(0.35); beep(1500, 2300, 0.07, 0.03, 'sine'); }
+    if (big) {
+      J.kick(0.7); J.ring(x, CY + up() * (S.h + 18), { r: 90, w: 6, color: '#ffd33d', life: 0.45 }); J.buzz(15);
+      [0, 2, 4].forEach((n, i) => beep(WJ.juice.note(n, 146.83), WJ.juice.note(n, 146.83), 0.4, 0.07, 'triangle', i * 0.03));
+    }
+    if (combo >= 3) J.pop('×' + combo, x + 44, popY(24), { color: big ? '#ffd33d' : '#e6edf3', size: big ? 40 : 18, vx: C.PHYS.speed, life: big ? 1 : 0.6, rise: 18 });
+  }
+  function die() {                                              // 爆倉：頓一下→慢動作看自己碎掉
+    phase = 'dying';
+    const x = S.i * C.STEP + 11, y = CY + up() * (S.h + 18);
+    J.stop(0.12, 0.02); J.slow(0.3, 0.8); J.shake(1); J.kick(1.1); J.flash('#f85149', 0.5); J.buzz([50, 40, 120]);
+    J.burst(x, y, { n: 36, w: 16, h: 30, color: ['#f0f6fc', '#f0f6fc', '#ff7b72'], speed: 380, size: 11, life: 1.3, g: -up() * 500, drag: 1.2 });
+    J.ring(x, y, { r: 120, w: 7, color: '#ff7b72', life: 0.5 });
+    try { WJ.sfx.noise(0.4, 0.28); } catch (e) {}
+    beep(220, 40, 0.55, 0.22, 'sawtooth'); beep(90, 35, 0.5, 0.25, 'sine');
+    setTimeout(() => finish(false), 950);
+  }
+  function win() {
+    phase = 'dying'; sfx('win');
+    const x = S.i * C.STEP + 11;
+    J.kick(1); J.ring(x, CY + up() * (S.h + 18), { r: 160, w: 8, color: '#ffd33d', life: 0.6 });
+    for (const dx of [0, 160, 320]) J.burst(x + dx, CY + up() * 20, { n: 26, color: ['#ffd33d', '#3fb950', '#f85149', '#58a6ff', '#ffffff'], speed: 460, dir: up() * Math.PI / 2, spread: 1.3, size: 8, life: 1.6, g: -up() * 420, drag: 1.4 });
+    setTimeout(() => finish(true), 950);
+  }
 
   // ── 結算 ──
   function finish(won) {
@@ -419,7 +485,7 @@
 
   // ── 畫面 ──
   const COL = { long: '#3fb950', short: '#f85149', obsLong: '#f0525a', obsShort: '#2fbf71' };
-  function draw(dtv) {
+  function draw() {
     view.apply(ctx);
     ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, VW, VH);
     // 物理 120 步／秒、畫面跟螢幕走：每格跑的步數不一定一樣（1、2、3 步），直接畫最新一步捲動會一頓一頓的。
@@ -428,9 +494,7 @@
     const px = S ? (S.i - 1 + a) * C.STEP : 0;
     const hNow = S ? (S.ph === undefined ? S.h : S.ph + (S.h - S.ph) * a) : 0;
     const cam = px - PX;
-    let sx = 0, sy = 0;
-    if (shake > 0) { sx = (Math.random() - 0.5) * 10 * shake; sy = (Math.random() - 0.5) * 10 * shake; }
-    ctx.save(); ctx.translate(sx, sy);
+    J.begin(ctx, PX + 11, CY + up() * (hNow + 18));
     // 網格：每根 K 線一條淡線，每小時一條亮線＋時間
     const slot = C.PHYS.slot, x0 = C.PHYS.startX;
     ctx.lineWidth = 1;
@@ -458,13 +522,18 @@
         for (const o of obs) {
           const x = o.x - cam;
           if (x + o.w < -2 || x > VW + 2) continue;
+          const gone = sd === side && broken.has(o);           // 撞碎的只留淡淡的影子（簡單模式還是踩得到）
+          if (gone) ctx.globalAlpha = 0.16;
           if (sd === 'long') ctx.fillRect(x, CY - o.h, o.w, o.h); else ctx.fillRect(x, CY, o.w, o.h);
+          if (gone) ctx.globalAlpha = 1;
+          const la = sd === side && lit.has(o) ? 1 - (S.i - lit.get(o)) / 40 : 0;   // 剛跳過的亮一下
+          if (la > 0) { ctx.save(); ctx.globalAlpha = la * 0.6 * Math.min(1, J.power); ctx.fillStyle = '#fff'; ctx.fillRect(x, sd === 'long' ? CY - o.h : CY, o.w, o.h); ctx.restore(); }
         }
         if (mine) {
           ctx.fillStyle = 'rgba(255,255,255,.35)';
           for (const o of obs) {
             const x = o.x - cam;
-            if (x + o.w < -2 || x > VW + 2) continue;
+            if (x + o.w < -2 || x > VW + 2 || (sd === side && broken.has(o))) continue;
             if (sd === 'long') ctx.fillRect(x, CY - o.h, o.w, 2); else ctx.fillRect(x, CY + o.h - 2, o.w, 2);
           }
         }
@@ -480,29 +549,30 @@
       }
     }
     // 中央線
-    ctx.fillStyle = '#c9d1d9'; ctx.fillRect(0, CY - 1.5, VW, 3);
+    // 線像繃緊的弦：落地的地方被踩凹、彈回來
+    const dent = -up() * (1 - J.scaleOf('line').y) * 38, dx = lineX - cam;
+    ctx.strokeStyle = '#c9d1d9'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-40, CY);
+    if (dent) for (let q = -60; q <= 60; q += 6) ctx.lineTo(dx + q, CY + dent * Math.exp(-q * q / 700));
+    ctx.lineTo(VW + 40, CY); ctx.stroke();
+    if (trail.length > 1 && J.power) {                          // 跳躍軌跡
+      ctx.strokeStyle = side === 'long' ? COL.long : COL.short; ctx.lineCap = 'round';
+      for (let n = 1; n < trail.length; n++) {
+        const k = n / trail.length; ctx.globalAlpha = k * 0.55; ctx.lineWidth = 1 + 5 * k;
+        ctx.beginPath(); ctx.moveTo(trail[n - 1][0] - cam, CY + up() * (trail[n - 1][1] + 14)); ctx.lineTo(trail[n][0] - cam, CY + up() * (trail[n][1] + 14)); ctx.stroke();
+      }
+      ctx.globalAlpha = 1; ctx.lineCap = 'butt';
+    }
     // 角色（自己那面）＋另一面的淡影子
-    if (S) {
+    if (S && !S.dead) {
       const h = hNow;
       drawRunner(side, h, S.inv > 0 && Math.floor(S.inv / 8) % 2 ? 0.25 : 1);   // 扣心後無敵：閃爍
       drawRunner(side === 'long' ? 'short' : 'long', h, 0.1);
       if (S.ground && S.armed && S.holding) drawCharge(side, S.charge / C.PHYS.chargeMax);
-    } else {
+    } else if (!S) {
       drawRunner('long', 0, 1); drawRunner('short', 0, 0.13);
     }
-    if (deathFx) {
-      deathFx.t += dtv;
-      const k = deathFx.t;
-      ctx.fillStyle = '#ff7b72';
-      for (let n = 0; n < 14; n++) {
-        const a = n / 14 * Math.PI * 2, r = 10 + k * 160;
-        const yy = side === 'long' ? CY - deathFx.h : CY + deathFx.h;
-        ctx.globalAlpha = Math.max(0, 1 - k * 1.6);
-        ctx.fillRect(PX + 11 + Math.cos(a) * r - 2, yy + Math.sin(a) * r - 2, 4, 4);
-      }
-      ctx.globalAlpha = 1;
-    }
-    ctx.restore();
+    ctx.save(); ctx.translate(-cam, 0); J.draw(ctx); ctx.restore();
+    J.end(ctx);
     // 標籤
     ctx.font = 'bold 14px system-ui, sans-serif'; ctx.textAlign = 'left';
     ctx.fillStyle = COL.long; ctx.fillText('▲ ' + T('做多') + ' LONG', 14, 26);
@@ -538,7 +608,7 @@
       ctx.font = '16px system-ui, sans-serif'; ctx.fillStyle = 'rgba(230,237,243,.8)';
       ctx.fillText(T('按住蓄力，放開跳'), VW / 2, CY + (side === 'long' ? 120 : -40));
     }
-    if (flash > 0) { ctx.fillStyle = `rgba(248,81,73,${flash * 0.35})`; ctx.fillRect(0, 0, VW, VH); }
+    J.drawFlash(ctx, VW, VH);
   }
   // 火柴人：腳底在線上（做多）或倒立在線下（做空）
   function drawRunner(sd, h, alpha) {
@@ -553,7 +623,7 @@
       const k = air ? RUN_SHEET.airFrame : Math.floor((((t / (Math.PI * 2)) % 1) + 1) % 1 * n);
       const D = 40 - crouch * 1.5, Wd = D * cw / ch, pad = RUN_SHEET.pad * D / ch;
       ctx.save(); ctx.globalAlpha = alpha;
-      ctx.translate(cx + 2, baseY); if (dir > 0) ctx.scale(1, -1);
+      ctx.translate(cx + 2, baseY); if (dir > 0) ctx.scale(1, -1); if (S && sd === side) { const q = J.scaleOf('run'); ctx.scale(q.x, q.y); }   // 以腳底為原點壓扁／拉長
       ctx.drawImage(RUN_SHEET.img, (k % 8) * cw, Math.floor(k / 8) * ch, cw, ch, -Wd / 2, -D + pad, Wd, D);
       ctx.restore();
       return;
@@ -593,23 +663,22 @@
   // ── 主迴圈：畫面跟螢幕更新，物理固定 120 步／秒 ──
   let wasPlaying = false;
   WJ.canvas.loop((dt) => {
+    const g = J.step(phase === 'paused' ? 0 : dt);   // 停格、慢動作時 g 比 dt 小：物理少走幾步，結果跟平常一模一樣
     if (phase === 'ready') {
       readyT -= dt;
       if (readyT <= 0) { phase = 'play'; acc = 0; holdSet.clear(); $('#jump').classList.remove('on'); }
     } else if (phase === 'play') {
-      acc += dt;
+      acc += g;
       const h = 1 / C.PHYS.hz;
       let n = 0;
       while (acc >= h && n < 12 && phase === 'play') { tick(); acc -= h; n++; }
     }
-    if (shake > 0) shake = Math.max(0, shake - dt);
-    if (flash > 0) flash = Math.max(0, flash - dt * 2.5);
     const playing = phase === 'play' || phase === 'ready';
     if (playing !== wasPlaying) { wasPlaying = playing; document.documentElement.classList.toggle('ls-playing', playing); }   // 玩的時候關掉下方工具列的毛玻璃（手機上每格重算很吃效能）
-    draw(dt);
+    draw();
   }, { fps: 120 });   // 跑酷要每格都畫：限 60 格在 90／120Hz 手機上會變成「一格長一格短」，捲動看起來一頓一頓（120 以下的螢幕等於不限）
 
-  window.__ls = { get level() { return level; }, get S() { return S; }, get phase() { return phase; }, begin };
+  window.__ls = { get level() { return level; }, get S() { return S; }, get phase() { return phase; }, get combo() { return combo; }, get witness() { return witnessEv; }, J, begin };
   if (/practice/.test(location.hash)) $('#practice').click(); else load();
   try { window.wjUsed && window.wjUsed(); } catch (e) {}
 })();
